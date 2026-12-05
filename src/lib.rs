@@ -1599,7 +1599,17 @@ impl Application for App {
                     128,
                     |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         tokio::task::spawn_blocking(move || {
-                            let mut gilrs = gilrs::Gilrs::new().unwrap();
+                            let mut gilrs = match gilrs::Gilrs::new() {
+                                // gilrs has no backend for this platform
+                                // (anything but Linux, the BSDs it knows,
+                                // macOS and Windows): no gamepads, not an
+                                // error.
+                                Err(gilrs::Error::NotImplemented(_)) => {
+                                    log::info!("no gamepad support on this platform");
+                                    return;
+                                }
+                                other => other.unwrap(),
+                            };
                             loop {
                                 // Examine new events
                                 while let Some(event) = gilrs.next_event_blocking(None) {
