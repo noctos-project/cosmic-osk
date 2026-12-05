@@ -50,12 +50,19 @@ pub fn recv_with_fds(
     #[allow(clippy::manual_slice_size_calculation)]
     let mut cmsg_space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
     let mut cmsg_buffer = net::RecvAncillaryBuffer::new(&mut cmsg_space);
+    // illumos has no MSG_CMSG_CLOEXEC; set close-on-exec on received fds below.
+    #[cfg(not(target_os = "illumos"))]
+    let flags = net::RecvFlags::CMSG_CLOEXEC;
+    #[cfg(target_os = "illumos")]
+    let flags = net::RecvFlags::empty();
+    #[cfg(target_os = "illumos")]
+    let first_new_fd = fds.len();
     let response = retry_on_intr(|| {
         net::recvmsg(
             socket,
             &mut [IoSliceMut::new(buf)],
             &mut cmsg_buffer,
-            net::RecvFlags::CMSG_CLOEXEC,
+            flags,
         )
     })?;
     if response.bytes != 0 {
@@ -68,6 +75,12 @@ pub fn recv_with_fds(
                 })
                 .flatten(),
         );
+    }
+    #[cfg(target_os = "illumos")]
+    for fd in fds.iter().skip(first_new_fd) {
+        if let Ok(fd_flags) = rustix::io::fcntl_getfd(fd) {
+            let _ = rustix::io::fcntl_setfd(fd, fd_flags | rustix::io::FdFlags::CLOEXEC);
+        }
     }
     Ok(response.bytes)
 }
